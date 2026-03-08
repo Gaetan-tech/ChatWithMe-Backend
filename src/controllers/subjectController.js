@@ -160,3 +160,65 @@ exports.closeSubject = async (req, res) => {
     res.status(500).json({ message: 'Erreur lors de la fermeture', error: error.message });
   }
 };
+
+// Supprimer un sujet (créateur seulement)
+exports.deleteSubject = async (req, res) => {
+  try {
+    const { subjectId } = req.params;
+    const subject = await Subject.findById(subjectId);
+
+    if (!subject) {
+      return res.status(404).json({ message: 'Sujet non trouvé' });
+    }
+
+    // Vérifier que l'utilisateur est le créateur
+    if (subject.creator.toString() !== req.userId.toString()) {
+      return res.status(403).json({ message: 'Seul le créateur peut supprimer le sujet' });
+    }
+
+    // Supprimer le sujet
+    await Subject.findByIdAndDelete(subjectId);
+
+    // Réinitialiser le flag du créateur
+    try {
+      const user = await User.findById(req.userId);
+      if (user) {
+        user.flagStatus = 'none';
+        await user.save();
+      }
+    } catch (err) {
+      // Ne pas bloquer la suppression si la mise à jour du user échoue
+      console.error('Erreur lors de la réinitialisation du flag du créateur:', err);
+    }
+
+    // Émettre l'événement de suppression
+    if (req.app.get('io')) {
+      req.app.get('io').emit('subject_deleted', { subjectId });
+    }
+
+    res.json({ message: 'Sujet supprimé avec succès' });
+  } catch (error) {
+    res.status(500).json({ message: 'Erreur lors de la suppression', error: error.message });
+  }
+};
+
+// Obtenir les sujets d'un utilisateur donné (via paramètre userId)
+exports.getSubjectsByUser = async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    const subjects = await Subject.find({
+      $or: [
+        { creator: userId },
+        { participants: userId }
+      ]
+    })
+      .populate('creator', 'username email flagStatus isOnline')
+      .populate('participants', 'username email flagStatus isOnline')
+      .sort('-createdAt');
+
+    res.json({ subjects });
+  } catch (error) {
+    res.status(500).json({ message: 'Erreur lors de la récupération', error: error.message });
+  }
+};
